@@ -1,8 +1,7 @@
 from space.comet import Comet
 from space.spaceship import Spaceship
 from config.button import Button
-from config.config import WHITE, BLACK
-from config.config import pauseText, backText, resumeText, PAUSE, GAME, GAME_OVER, WIDTH ,gameOverText
+from config.config import *
 from gamemodes.gamemode import GameMode
 import random
 import pygame
@@ -12,19 +11,19 @@ import socket
 class GameOfflineMode(GameMode):
     
     ###  Initializes a game mode.
-    def __init__(self, spaceship: Spaceship, width: int, height: int, screen: pygame.Surface | pygame.SurfaceType):
-        super().__init__(screen)
-        self.spaceship: Spaceship = spaceship
+    def __init__(self, width: int, height: int, screen: pygame.Surface | pygame.SurfaceType, stars: list, FPSCLOCK: pygame.Clock):
+        super().__init__(screen, stars, FPSCLOCK)
+        self.spaceship: Spaceship = Spaceship(350, 470, shapeSpeed, "img/rocket.gif", None)
         self.width: int = width
         self.height: int = height
         self.comets: list[Comet] = []
         self.healthimg: pygame.Surface = pygame.image.load("img/health.png")
         self.cometSpeed: int = 5
-        self.socket: socket.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket: socket.socket | None = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.health: int = 3
         self.score: int = 0
         self.pauseButton: Button = Button(screen, 20, 20, 100, 60,  pauseText, WHITE, 30, WHITE, 6)
-        self.backButton: Button = Button(screen,200,400,400,100, backText, WHITE, 40, WHITE, 6)
+        self.backButton: Button = Button(screen, 200, 400, 400, 100, backText, WHITE, 40, WHITE, 6)
         self.resumeButton: Button = Button(screen, 200, 200, 400, 100, resumeText, WHITE, 40, WHITE, 6)
         self.state: int = GAME
         self.gameOverSurface = pygame.font.Font(None, 60).render(gameOverText, True, WHITE)
@@ -120,50 +119,68 @@ class GameOfflineMode(GameMode):
 
     ###  Ends the game.
     def endGame(self):
-        self.socket.sendto(b"EXIT",("127.0.0.1", 1000))
-        self.socket.close()
+        if self.socket != None:
+            self.socket.sendto(b"EXIT",("127.0.0.1", 1000))
+            self.socket.close()
+            self.socket = None
 
-    def run(self):
-        while True:
+    ###  Redefined.
+    def run(self) -> int:
+        self.getServer().server_thread.start()
+        currentTime = 0
+        lastTime = pygame.time.get_ticks()
+        interval = INTERVAL
+        running = True
+        while running:
             currentTime = pygame.time.get_ticks()
             keys = pygame.key.get_pressed()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     self.endGame()
-                    break
+                    return -1
                 if self.pauseButton.handle_event(event) == True:
                     self.state = PAUSE
                 if self.state == PAUSE and self.resumeButton.handle_event(event) == True:
                     self.state = GAME
                 if self.state == PAUSE and self.backButton.handle_event(event) == True:
                     self.endGame()
-                    self.setServer(None)
-                    break
+                    running = False
                 if self.state == GAME_OVER and self.backButton.handle_event(event) == True:
-                    break
-            self.screen.fill(BLACK)
-
-            if currentTime - lastTime >= interval:
-                self.addComet()
-                lastTime = currentTime
-            if keys[pygame.K_LEFT] and Game.spaceship.checkLeftScreenBorder() == True:
-                Game.spaceship.moveLeft()
-            if keys[pygame.K_RIGHT] and Game.spaceship.checkRightScreenBorder(WIDTH) == True:
-                self.spaceship.moveRight()
-            self.draw(SCREEN, 660, 50, 670, 20, WHITE)
-            Game.updateComets()
-            if Game.checkReachComets() == True:
-                Game.updateScoreStatus()
-                if Game.getScore() > 0 and Game.getScore()% 10 == 0:
-                    Game.updateCometSpeed()
-                    Game.spaceship.updateSpeed()
-                    if interval > 400: interval -= 200
-            if Game.checkCrashedComets() == True:
-                if Game.updateHealthStatus() == False:
-                    reachedScore = Game.getScore()
-                    Game.endGame()
-                    state = GAME_OVER
-                    interval = INTERVAL
-                    Game, GameServer = None, None
-            pauseButton.drawButton()
-
+                    self.endGame()
+                    running = False
+            self.getScreen().fill(BLACK)
+            drawStars(self.getScreen(), self.stars, WIDTH, HEIGHT)
+            if self.state == GAME:
+                self.pauseButton.drawButton()
+                if currentTime - lastTime >= interval:
+                    self.addComet()
+                    lastTime = currentTime
+                if keys[pygame.K_LEFT] and self.spaceship.checkLeftScreenBorder() == True:
+                    self.spaceship.moveLeft()
+                if keys[pygame.K_RIGHT] and self.spaceship.checkRightScreenBorder(WIDTH) == True:
+                    self.spaceship.moveRight()
+                self.draw(self.getScreen(), 660, 50, 670, 20, WHITE)
+                self.updateComets()
+                if self.checkReachComets() == True:
+                    self.updateScoreStatus()
+                    if self.getScore() > 0 and self.getScore() % 10 == 0:
+                        self.updateCometSpeed()
+                        self.spaceship.updateSpeed()
+                        if interval > 400: interval -= 200
+                if self.checkCrashedComets() == True:
+                    if self.updateHealthStatus() == False:
+                        self.endGame()
+                        self.state = GAME_OVER
+                        interval = INTERVAL
+            elif self.state == PAUSE:
+                self.resumeButton.drawButton()
+                self.backButton.drawButton()
+                lastTime = currentTime - 600
+            elif self.state == GAME_OVER:
+                scoreSurface = self.scoreFont.render(f"SCORE: {self.getScore()}", True, WHITE)
+                self.getScreen().blit(self.gameOverSurface, self.gameOverRect)
+                self.getScreen().blit(scoreSurface, (320, 300))
+                self.backButton.drawButton()
+            pygame.display.update()
+            self.getFPSLOCK().tick(FPS)
+        return 0
