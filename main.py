@@ -1,5 +1,7 @@
 from game import Game
 import pygame
+
+
 ###  Entry point.
 def main():
     pygame.init()
